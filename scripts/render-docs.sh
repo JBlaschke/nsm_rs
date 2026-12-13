@@ -8,7 +8,10 @@
 #
 set -eu
 out=${1:?usage: render-docs.sh OUTPUT_DIR}
-command -v pandoc >/dev/null || { echo "pandoc is required" >&2; exit 1; }
+if ! command -v pandoc >/dev/null; then
+    echo "pandoc is required" >&2
+    exit 1
+fi
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 filter=$(mktemp)
 trap 'rm -f "$filter"' EXIT
@@ -46,15 +49,20 @@ LUA
 
 # render SOURCE.md RELATIVE/PATH.html
 render() {
-  src=$1; rel=$2
-  mkdir -p "$(dirname -- "$out/$rel")"
-  title=$(sed -n 's/^# //p' "$src" | head -n 1)
-  # The stylesheet sits at the output root; climb one level per directory.
-  css=style.css; dir=$(dirname -- "$rel")
-  while [ "$dir" != "." ]; do css="../$css"; dir=$(dirname -- "$dir"); done
-  pandoc --standalone --from gfm --to html5 --lua-filter "$filter" \
-    --metadata "title=${title:-$(basename -- "$src")}" --metadata lang=en \
-    --css "$css" --output "$out/$rel" "$src"
+    src=$1
+    rel=$2
+    mkdir -p "$(dirname -- "$out/$rel")"
+    title=$(sed -n 's/^# //p' "$src" | head -n 1)
+    # The stylesheet sits at the output root; climb one level per directory.
+    css=style.css
+    dir=$(dirname -- "$rel")
+    while [ "$dir" != "." ]; do
+        css="../$css"
+        dir=$(dirname -- "$dir")
+    done
+    pandoc --standalone --from gfm --to html5 --lua-filter "$filter" \
+        --metadata "title=${title:-$(basename -- "$src")}" --metadata lang=en \
+        --css "$css" --output "$out/$rel" "$src"
 }
 
 cd -- "$root"
@@ -65,10 +73,11 @@ pre { background: #f4f4f4; padding: .75rem; overflow-x: auto; }
 code { font-size: 90%; }
 table { border-collapse: collapse; } th, td { border: 1px solid #ccc; padding: .25rem .5rem; text-align: left; vertical-align: top; }
 CSS
-for md in README.md CHANGELOG.md CONTRIBUTING.md deploy/k8s/README.md deploy/monitoring/README.md; do
-  render "$md" "${md%.md}.html"
+for md in README.md CHANGELOG.md CONTRIBUTING.md \
+    deploy/k8s/README.md deploy/monitoring/README.md; do
+    render "$md" "${md%.md}.html"
 done
 find docs -name '*.md' | sort | while read -r md; do
-  render "$md" "${md%.md}.html"
+    render "$md" "${md%.md}.html"
 done
 echo "rendered $(find "$out" -name '*.html' | wc -l | tr -d ' ') pages into $out"
