@@ -20,7 +20,8 @@ Run what CI runs (`.github/workflows/ci.yml`):
 ```bash
 cargo fmt --all -- --check
 cargo clippy --offline --all-targets -- -D warnings
-cargo clippy --offline --all-targets --no-default-features --features ring -- -D warnings
+cargo clippy --offline --all-targets \
+    --no-default-features --features ring -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --offline --no-deps
 cargo test --offline
 cargo test --offline --no-default-features --features ring

@@ -87,7 +87,8 @@ cargo build --release --no-default-features --features ring
 
 ```bash
 rustup target add x86_64-unknown-linux-musl
-cargo build --release --target x86_64-unknown-linux-musl --no-default-features --features ring
+cargo build --release --target x86_64-unknown-linux-musl \
+    --no-default-features --features ring
 ```
 
 ## How it works
@@ -156,7 +157,8 @@ nsm listen --bind-port 12000 -i 127. --ip-version 4
 ```
 
 ```bash
-nsm publish 127.0.0.1:12000 --bind-port 12010 --service-port 9000 --key 1234 -i 127. --ip-version 4
+nsm publish 127.0.0.1:12000 --bind-port 12010 --service-port 9000 \
+    --key 1234 -i 127. --ip-version 4
 ```
 
 ```bash
@@ -209,7 +211,8 @@ nsm store get 127.0.0.1:12000 nsm_mesh_data --key 1234
 nsm store put 127.0.0.1:12000 step --value 5 --key 1234   # the claim's store, by key
 nsm store get 127.0.0.1:12000 step --key 1234             # prints: 5
 nsm store list 127.0.0.1:12000 --key 1234                 # your keys and the broker's nsm_ keys
-nsm store get 127.0.0.1:12000 nsm_mesh_client --key 1234  # prints: 127.0.0.1:54322 (every field is a key too)
+nsm store get 127.0.0.1:12000 nsm_mesh_client --key 1234  # prints: 127.0.0.1:54322
+                                                          # (every field is a key too)
 nsm send "$(nsm store get 127.0.0.1:12000 nsm_mesh_client --key 1234)" --msg "job 17"
 ```
 
@@ -370,22 +373,24 @@ the client's in `$CLIENT_HB`:
 # the service and the client chose no heartbeat port, and the broker tells
 # where they listen. A side that has not registered yet reads as "not set"
 # (exit 3), so the script waits for the client the way it waits for any key.
-B=10.0.0.1:12000; K=1234
+B=10.0.0.1:12000
+K=1234
 until CLIENT_HB=$(nsm store get "$B" nsm_mesh_client --key "$K"); do
-  [ $? -eq 3 ] || exit 1
-  sleep 2
+    [ $? -eq 3 ] || exit 1
+    sleep 2
 done
 SERVICE_HB=$(nsm store get "$B" nsm_mesh_service --key "$K") || exit 1
 nsm send "$CLIENT_HB" --msg "job 17"
-nsm store put "$B" step --value 5 --key "$K" > /dev/null   # the store needs no party address at all
+# The store needs no party address at all:
+nsm store put "$B" step --value 5 --key "$K" > /dev/null
 ```
 
 ```bash
 # A readiness flag: the service waits until the client has staged its input.
 # Exit 3 means "not set yet"; anything else is a real failure.
 until nsm store get "$SERVICE_HB" ready > /dev/null; do
-  [ $? -eq 3 ] || exit 1
-  sleep 2
+    [ $? -eq 3 ] || exit 1
+    sleep 2
 done
 ```
 
@@ -403,19 +408,19 @@ input=$(nsm store get "$SERVICE_HB" input/path)
 # broker pairs a client with it, and until then its store reads as empty
 # ("client" is null), so the service first waits to be claimed:
 while :; do
-  reply=$(nsm store list "$SERVICE_HB" --json) || exit 1
-  case $reply in
-    *'"client":null'*) sleep 2 ;;
-    *) break ;;
-  esac
+    reply=$(nsm store list "$SERVICE_HB" --json) || exit 1
+    case $reply in
+        *'"client":null'*) sleep 2 ;;
+        *)                 break ;;
+    esac
 done
 # Then it resumes from the checkpoint, or starts at step 0 if there is none:
 if step=$(nsm store get "$SERVICE_HB" checkpoint); then
-  echo "resuming after step $step"
+    echo "resuming after step $step"
 elif [ $? -eq 3 ]; then
-  step=0
+    step=0
 else
-  exit 1
+    exit 1
 fi
 # And it records its progress after every step:
 nsm store put "$SERVICE_HB" checkpoint --value "$step" > /dev/null
@@ -432,19 +437,27 @@ again from step 0.
 # first (exit 4). --json carries the version; a count is only digits, so
 # shell patterns take the reply apart.
 while :; do
-  reply=$(nsm store get "$CLIENT_HB" done --json)
-  case $? in
-    0) count=${reply#*\"value\":\"}; count=${count%%[!0-9]*}
-       version=${reply##*\"version\":}; version=${version%%[!0-9]*} ;;
-    3) count=0; version=0 ;;   # not set yet: create it
-    *) exit 1 ;;
-  esac
-  nsm store put "$CLIENT_HB" done --value $((count + 1)) --if-version "$version" > /dev/null
-  case $? in
-    0) break ;;
-    4) ;;                      # someone else wrote first: read again
-    *) exit 1 ;;
-  esac
+    reply=$(nsm store get "$CLIENT_HB" done --json)
+    case $? in
+        0)
+            count=${reply#*\"value\":\"}
+            count=${count%%[!0-9]*}
+            version=${reply##*\"version\":}
+            version=${version%%[!0-9]*}
+            ;;
+        3)  # not set yet: create it
+            count=0
+            version=0
+            ;;
+        *)  exit 1 ;;
+    esac
+    nsm store put "$CLIENT_HB" done --value $((count + 1)) \
+        --if-version "$version" > /dev/null
+    case $? in
+        0) break ;;
+        4) ;;  # someone else wrote first: read again
+        *) exit 1 ;;
+    esac
 done
 ```
 
@@ -458,9 +471,9 @@ me="$HOSTNAME:$$"
 nsm store put "$SERVICE_HB" task/17/owner --value "$me" --if-version 0 > /dev/null
 owner=$(nsm store get "$SERVICE_HB" task/17/owner) || exit 1
 if [ "$owner" = "$me" ]; then
-  echo "task 17 is mine"
+    echo "task 17 is mine"
 else
-  echo "task 17 was taken by $owner"
+    echo "task 17 was taken by $owner"
 fi
 ```
 
@@ -601,7 +614,8 @@ done on a second, plain-HTTP socket that parties never use:
 ```bash
 nsm listen --bind-port 12000 -i 127. --ip-version 4 --admin-bind 127.0.0.1:9108
 curl -s http://127.0.0.1:9108/metrics      # Prometheus text exposition
-curl -s http://127.0.0.1:9108/v1/status    # one JSON document: counts, per key, per host, every party
+curl -s http://127.0.0.1:9108/v1/status    # one JSON document: counts, per key,
+                                           # per host, every party
 nsm status 127.0.0.1:9108                  # the same document as a summary for a shell
 ```
 

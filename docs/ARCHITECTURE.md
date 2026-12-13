@@ -111,8 +111,17 @@ main → cli → rest / ops → broker / party → transport → protocol / net 
 pub trait Handler: Send + Sync + 'static {
     fn handle(&self, msg: Message, peer: PeerInfo) -> impl Future<Output = Result<Message>> + Send;
 }
-pub async fn serve<H: Handler>(bind: &Addr, handler: Arc<H>, tls: &TlsPaths, limits: &Limits, timing: &Timing, shutdown: CancellationToken) -> Result<Server>;
-impl Client { pub async fn call(&self, to: &Addr, msg: Message) -> Result<Message>; }
+pub async fn serve<H: Handler>(
+    bind: &Addr,
+    handler: Arc<H>,
+    tls: &TlsPaths,
+    limits: &Limits,
+    timing: &Timing,
+    shutdown: CancellationToken,
+) -> Result<Server>;
+impl Client {
+    pub async fn call(&self, to: &Addr, msg: Message) -> Result<Message>;
+}
 ```
 
 The transport is chosen by `Addr::transport`, which comes from the address
