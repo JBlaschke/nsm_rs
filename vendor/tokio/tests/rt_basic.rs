@@ -1,5 +1,8 @@
 #![warn(rust_2018_idioms)]
-#![cfg(feature = "full")]
+#![cfg(any(
+    feature = "full",
+    all(target_os = "emscripten", feature = "rt", feature = "macros")
+))]
 
 use tokio::runtime::{self, Runtime};
 use tokio::sync::oneshot;
@@ -218,6 +221,102 @@ fn wake_in_drop_after_panic() {
 }
 
 #[test]
+#[cfg(panic = "unwind")]
+fn runtime_usable_after_waker_panics_in_driver() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::sync::Arc;
+    use std::task::{Wake, Waker};
+
+    struct PanicWaker;
+
+    impl Wake for PanicWaker {
+        fn wake(self: Arc<Self>) {
+            panic!("waker panicked");
+        }
+    }
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+        .unwrap();
+
+    // Register a timer whose waker panics when the time driver fires it.
+    let mut sleep = {
+        let _enter = rt.enter();
+        Box::pin(tokio::time::sleep(Duration::from_millis(1)))
+    };
+    let waker = Waker::from(Arc::new(PanicWaker));
+    assert!(sleep
+        .as_mut()
+        .poll(&mut Context::from_waker(&waker))
+        .is_pending());
+
+    // The waker panics while `block_on` is parked in the driver.
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        rt.block_on(async { tokio::time::sleep(Duration::from_millis(50)).await });
+    }));
+    assert!(res.is_err());
+
+    // The runtime must still be able to park and drive timers.
+    for _ in 0..2 {
+        rt.block_on(async { tokio::time::sleep(Duration::from_millis(1)).await });
+    }
+
+    drop(sleep);
+    drop(rt);
+}
+
+#[test]
+#[cfg(panic = "unwind")]
+fn runtime_usable_after_park_callbacks_panic() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::sync::Arc;
+
+    let panic_on_park = Arc::new(AtomicBool::new(true));
+    let panic_on_unpark = Arc::new(AtomicBool::new(true));
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .on_thread_park({
+            let panic_on_park = panic_on_park.clone();
+            move || {
+                if panic_on_park.swap(false, Ordering::SeqCst) {
+                    panic!("on_thread_park panicked");
+                }
+            }
+        })
+        .on_thread_unpark({
+            let panic_on_unpark = panic_on_unpark.clone();
+            move || {
+                if panic_on_unpark.swap(false, Ordering::SeqCst) {
+                    panic!("on_thread_unpark panicked");
+                }
+            }
+        })
+        .build()
+        .unwrap();
+
+    // First block_on panics in `on_thread_park`.
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        rt.block_on(async { tokio::time::sleep(Duration::from_millis(1)).await });
+    }));
+    assert!(res.is_err());
+
+    // Second block_on parks and panics in `on_thread_unpark`.
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        rt.block_on(async { tokio::time::sleep(Duration::from_millis(1)).await });
+    }));
+    assert!(res.is_err());
+
+    // Runtime remains usable afterwards.
+    rt.block_on(async { tokio::time::sleep(Duration::from_millis(1)).await });
+    assert!(!panic_on_park.load(Ordering::SeqCst));
+    assert!(!panic_on_unpark.load(Ordering::SeqCst));
+}
+
+#[test]
 fn spawn_two() {
     let rt = rt();
 
@@ -249,7 +348,10 @@ fn spawn_two() {
     }
 }
 
-#[cfg_attr(target_os = "wasi", ignore = "WASI: std::thread::spawn not supported")]
+#[cfg_attr(
+    target_family = "wasm",
+    ignore = "wasm targets do not support std::thread::spawn"
+)]
 #[test]
 fn spawn_remote() {
     let rt = rt();
@@ -346,7 +448,10 @@ mod unstable {
     }
 
     #[test]
-    #[cfg_attr(target_os = "wasi", ignore = "Wasi does not support panic recovery")]
+    #[cfg_attr(
+        target_family = "wasm",
+        ignore = "wasm targets do not support std::thread::spawn"
+    )]
     fn spawns_do_nothing() {
         use std::sync::Arc;
 
@@ -375,7 +480,10 @@ mod unstable {
     }
 
     #[test]
-    #[cfg_attr(target_os = "wasi", ignore = "Wasi does not support panic recovery")]
+    #[cfg_attr(
+        target_family = "wasm",
+        ignore = "wasm targets do not support std::thread::spawn"
+    )]
     fn shutdown_all_concurrent_block_on() {
         const N: usize = 2;
         use std::sync::{mpsc, Arc};

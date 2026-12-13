@@ -17,7 +17,7 @@ use crate::common_state::{
 use crate::conn::ConnectionRandoms;
 use crate::conn::kernel::{Direction, KernelContext, KernelState};
 use crate::crypto::hash::Hash;
-use crate::crypto::{ActiveKeyExchange, SharedSecret};
+use crate::crypto::{ActiveKeyExchange, SharedSecret, SupportedKxGroup};
 use crate::enums::{
     AlertDescription, ContentType, HandshakeType, ProtocolVersion, SignatureScheme,
 };
@@ -27,7 +27,7 @@ use crate::log::{debug, trace, warn};
 use crate::msgs::base::{Payload, PayloadU8};
 use crate::msgs::ccs::ChangeCipherSpecPayload;
 use crate::msgs::codec::{Codec, Reader};
-use crate::msgs::enums::{ExtensionType, KeyUpdateRequest};
+use crate::msgs::enums::{ExtensionType, KeyUpdateRequest, NamedGroup};
 use crate::msgs::handshake::{
     CERTIFICATE_MAX_SIZE_LIMIT, CertificatePayloadTls13, ClientExtensions, EchConfigPayload,
     HandshakeMessagePayload, HandshakePayload, KeyShareEntry, NewSessionTicketPayloadTls13,
@@ -74,7 +74,7 @@ pub(super) fn handle_server_hello(
     suite: &'static Tls13CipherSuite,
     mut transcript: HandshakeHash,
     early_data_key_schedule: Option<KeyScheduleEarly>,
-    our_key_share: Box<dyn ActiveKeyExchange>,
+    our_key_shares: Option<KeyShares>,
     server_hello_msg: &Message<'_>,
     ech_state: Option<EchState>,
     input: ClientHelloInput,
@@ -108,13 +108,15 @@ pub(super) fn handle_server_hello(
         _ => None,
     };
 
-    let our_key_share = KeyExchangeChoice::new(&config, cx, our_key_share, their_key_share)
-        .map_err(|_| {
-            cx.common.send_fatal_alert(
-                AlertDescription::IllegalParameter,
-                PeerMisbehaved::WrongGroupForKeyShare,
-            )
-        })?;
+    let Some((group, our_key_share)) =
+        our_key_shares.and_then(|shares| shares.take(their_key_share.group))
+    else {
+        return Err(cx.common.send_fatal_alert(
+            AlertDescription::IllegalParameter,
+            PeerMisbehaved::WrongGroupForKeyShare,
+        ));
+    };
+    cx.common.kx_state = KxState::Start(group);
 
     let key_schedule_pre_handshake = match (server_hello.preshared_key, early_data_key_schedule) {
         (Some(selected_psk), Some(early_key_schedule)) => {
@@ -197,6 +199,7 @@ pub(super) fn handle_server_hello(
             server_hello_encoded,
             suite.common.hash_provider,
             &mut server_name,
+            cx.common,
         )? {
             // The server accepted our ECH offer, so complete the inner transcript with the
             // server hello message, and switch the relevant state to the copies for the
@@ -214,12 +217,6 @@ pub(super) fn handle_server_hello(
             None => EchStatus::Rejected,
         };
     }
-
-    // Remember what KX group the server liked for next time.
-    config
-        .resumption
-        .store
-        .set_kx_hint(server_name.clone(), their_key_share.group);
 
     // If we change keying when a subsequent handshake message is being joined,
     // the two halves will have different record layer protections.  Disallow this.
@@ -245,8 +242,139 @@ pub(super) fn handle_server_hello(
         suite,
         transcript,
         key_schedule,
+        kx_group: their_key_share.group,
         hello,
     }))
+}
+
+/// The key exchanges started for the key shares of a `ClientHello`.
+pub(super) struct KeyShares(Vec<KeyShare>);
+
+impl KeyShares {
+    /// Starts the key exchanges chosen by [`ClientConfig::kx_selector`].
+    pub(super) fn initial(
+        server_name: &ServerName<'_>,
+        config: &ClientConfig,
+    ) -> Result<Self, Error> {
+        let supported = &config.provider.kx_groups;
+        let hint = config
+            .resumption
+            .store
+            .kx_hint(server_name)
+            .and_then(|name| {
+                supported
+                    .iter()
+                    .position(|group| group.name() == name)
+            });
+
+        let selection = config
+            .kx_selector
+            .select_key_shares(hint, supported);
+        let mut shares = Self(Vec::with_capacity(selection.len()));
+        for index in selection.iter() {
+            let Some(&group) = supported.get(index) else {
+                break;
+            };
+
+            if shares.offers(group.name()) {
+                continue;
+            }
+
+            let kx = group.start()?;
+
+            let component = match kx
+                .hybrid_component()
+                .and_then(|(name, _)| config.find_kx_group(name, ProtocolVersion::TLSv1_3))
+            {
+                Some(component)
+                    if !shares.offers(component.name())
+                        && supported
+                            .iter()
+                            .position(|group| group.name() == component.name())
+                            .is_some_and(|index| selection.contains(index)) =>
+                {
+                    Some(component)
+                }
+                _ => None,
+            };
+
+            shares.0.push(KeyShare {
+                group,
+                kx,
+                component,
+            });
+        }
+
+        Ok(shares)
+    }
+
+    /// Starts a key exchange for `group` alone.
+    pub(super) fn single(group: &'static dyn SupportedKxGroup) -> Result<Self, Error> {
+        Ok(Self(vec![KeyShare {
+            group,
+            kx: group.start()?,
+            component: None,
+        }]))
+    }
+
+    /// Returns the key share entries, in the order of `supported`.
+    ///
+    /// RFC 8446 section 4.2.8 requires this to match the order of `supported_groups`.
+    pub(super) fn entries(
+        &self,
+        supported: &[&'static dyn SupportedKxGroup],
+    ) -> Vec<KeyShareEntry> {
+        let mut entries = Vec::with_capacity(self.0.len());
+        for share in &self.0 {
+            entries.push(KeyShareEntry::new(share.kx.group(), share.kx.pub_key()));
+            if let (Some(_), Some((group, pub_key))) =
+                (share.component, share.kx.hybrid_component())
+            {
+                entries.push(KeyShareEntry::new(group, pub_key));
+            }
+        }
+
+        entries.sort_by_key(|entry| {
+            supported
+                .iter()
+                .position(|group| group.name() == entry.group)
+        });
+        entries
+    }
+
+    /// Returns whether a key share for `name` is offered.
+    pub(super) fn offers(&self, name: NamedGroup) -> bool {
+        self.0.iter().any(|share| {
+            share.kx.group() == name
+                || share
+                    .component
+                    .is_some_and(|component| component.name() == name)
+        })
+    }
+
+    /// Takes the key exchange for the server's chosen group `name`.
+    fn take(self, name: NamedGroup) -> Option<(&'static dyn SupportedKxGroup, KeyExchangeChoice)> {
+        for share in self.0 {
+            if share.kx.group() == name {
+                return Some((share.group, KeyExchangeChoice::Whole(share.kx)));
+            }
+
+            if let Some(component) = share.component {
+                if component.name() == name {
+                    return Some((component, KeyExchangeChoice::Component(share.kx)));
+                }
+            }
+        }
+
+        None
+    }
+}
+
+struct KeyShare {
+    group: &'static dyn SupportedKxGroup,
+    kx: Box<dyn ActiveKeyExchange>,
+    /// The hybrid component group of `kx`, if its key share is also offered.
+    component: Option<&'static dyn SupportedKxGroup>,
 }
 
 enum KeyExchangeChoice {
@@ -255,36 +383,6 @@ enum KeyExchangeChoice {
 }
 
 impl KeyExchangeChoice {
-    /// Decide between `our_key_share` or `our_key_share.hybrid_component()`
-    /// based on the selection of the server expressed in `their_key_share`.
-    fn new(
-        config: &Arc<ClientConfig>,
-        cx: &mut ClientContext<'_>,
-        our_key_share: Box<dyn ActiveKeyExchange>,
-        their_key_share: &KeyShareEntry,
-    ) -> Result<Self, ()> {
-        if our_key_share.group() == their_key_share.group {
-            return Ok(Self::Whole(our_key_share));
-        }
-
-        let (component_group, _) = our_key_share
-            .hybrid_component()
-            .ok_or(())?;
-
-        if component_group != their_key_share.group {
-            return Err(());
-        }
-
-        // correct the record for the benefit of accuracy of
-        // `negotiated_key_exchange_group()`
-        let actual_skxg = config
-            .find_kx_group(component_group, ProtocolVersion::TLSv1_3)
-            .ok_or(())?;
-        cx.common.kx_state = KxState::Start(actual_skxg);
-
-        Ok(Self::Component(our_key_share))
-    }
-
     fn complete(self, peer_pub_key: &[u8]) -> Result<SharedSecret, Error> {
         match self {
             Self::Whole(akx) => akx.complete(peer_pub_key),
@@ -305,30 +403,6 @@ fn validate_server_hello(
     }
 
     Ok(())
-}
-
-pub(super) fn initial_key_share(
-    config: &ClientConfig,
-    server_name: &ServerName<'_>,
-    kx_state: &mut KxState,
-) -> Result<Box<dyn ActiveKeyExchange>, Error> {
-    let group = config
-        .resumption
-        .store
-        .kx_hint(server_name)
-        .and_then(|group_name| config.find_kx_group(group_name, ProtocolVersion::TLSv1_3))
-        .unwrap_or_else(|| {
-            config
-                .provider
-                .kx_groups
-                .iter()
-                .copied()
-                .next()
-                .expect("No kx groups configured")
-        });
-
-    *kx_state = KxState::Start(group);
-    group.start()
 }
 
 /// This implements the horrifying TLS1.3 hack where PSK binders have a
@@ -480,6 +554,7 @@ struct ExpectEncryptedExtensions {
     suite: &'static Tls13CipherSuite,
     transcript: HandshakeHash,
     key_schedule: KeyScheduleHandshake,
+    kx_group: NamedGroup,
     hello: ClientHelloDetails,
 }
 
@@ -591,6 +666,7 @@ impl State<ClientConnectionData> for ExpectEncryptedExtensions {
                     suite: self.suite,
                     transcript: self.transcript,
                     key_schedule: self.key_schedule,
+                    kx_group: self.kx_group,
                     client_auth: None,
                     cert_verified,
                     sig_verified,
@@ -613,6 +689,7 @@ impl State<ClientConnectionData> for ExpectEncryptedExtensions {
                         suite: self.suite,
                         transcript: self.transcript,
                         key_schedule: self.key_schedule,
+                        kx_group: self.kx_group,
                         ech_retry_configs,
                     })
                 } else {
@@ -623,6 +700,7 @@ impl State<ClientConnectionData> for ExpectEncryptedExtensions {
                         suite: self.suite,
                         transcript: self.transcript,
                         key_schedule: self.key_schedule,
+                        kx_group: self.kx_group,
                         ech_retry_configs,
                     })
                 })
@@ -642,6 +720,7 @@ struct ExpectCertificateOrCompressedCertificateOrCertReq {
     suite: &'static Tls13CipherSuite,
     transcript: HandshakeHash,
     key_schedule: KeyScheduleHandshake,
+    kx_group: NamedGroup,
     ech_retry_configs: Option<Vec<EchConfigPayload>>,
 }
 
@@ -665,6 +744,7 @@ impl State<ClientConnectionData> for ExpectCertificateOrCompressedCertificateOrC
                 suite: self.suite,
                 transcript: self.transcript,
                 key_schedule: self.key_schedule,
+                kx_group: self.kx_group,
                 client_auth: None,
                 message_already_in_transcript: false,
                 ech_retry_configs: self.ech_retry_configs,
@@ -680,6 +760,7 @@ impl State<ClientConnectionData> for ExpectCertificateOrCompressedCertificateOrC
                 suite: self.suite,
                 transcript: self.transcript,
                 key_schedule: self.key_schedule,
+                kx_group: self.kx_group,
                 client_auth: None,
                 ech_retry_configs: self.ech_retry_configs,
             })
@@ -694,6 +775,7 @@ impl State<ClientConnectionData> for ExpectCertificateOrCompressedCertificateOrC
                 suite: self.suite,
                 transcript: self.transcript,
                 key_schedule: self.key_schedule,
+                kx_group: self.kx_group,
                 offered_cert_compression: true,
                 ech_retry_configs: self.ech_retry_configs,
             })
@@ -722,6 +804,7 @@ struct ExpectCertificateOrCompressedCertificate {
     suite: &'static Tls13CipherSuite,
     transcript: HandshakeHash,
     key_schedule: KeyScheduleHandshake,
+    kx_group: NamedGroup,
     client_auth: Option<ClientAuthDetails>,
     ech_retry_configs: Option<Vec<EchConfigPayload>>,
 }
@@ -746,6 +829,7 @@ impl State<ClientConnectionData> for ExpectCertificateOrCompressedCertificate {
                 suite: self.suite,
                 transcript: self.transcript,
                 key_schedule: self.key_schedule,
+                kx_group: self.kx_group,
                 client_auth: self.client_auth,
                 message_already_in_transcript: false,
                 ech_retry_configs: self.ech_retry_configs,
@@ -761,6 +845,7 @@ impl State<ClientConnectionData> for ExpectCertificateOrCompressedCertificate {
                 suite: self.suite,
                 transcript: self.transcript,
                 key_schedule: self.key_schedule,
+                kx_group: self.kx_group,
                 client_auth: self.client_auth,
                 ech_retry_configs: self.ech_retry_configs,
             })
@@ -788,6 +873,7 @@ struct ExpectCertificateOrCertReq {
     suite: &'static Tls13CipherSuite,
     transcript: HandshakeHash,
     key_schedule: KeyScheduleHandshake,
+    kx_group: NamedGroup,
     ech_retry_configs: Option<Vec<EchConfigPayload>>,
 }
 
@@ -811,6 +897,7 @@ impl State<ClientConnectionData> for ExpectCertificateOrCertReq {
                 suite: self.suite,
                 transcript: self.transcript,
                 key_schedule: self.key_schedule,
+                kx_group: self.kx_group,
                 client_auth: None,
                 message_already_in_transcript: false,
                 ech_retry_configs: self.ech_retry_configs,
@@ -826,6 +913,7 @@ impl State<ClientConnectionData> for ExpectCertificateOrCertReq {
                 suite: self.suite,
                 transcript: self.transcript,
                 key_schedule: self.key_schedule,
+                kx_group: self.kx_group,
                 offered_cert_compression: false,
                 ech_retry_configs: self.ech_retry_configs,
             })
@@ -856,6 +944,7 @@ struct ExpectCertificateRequest {
     suite: &'static Tls13CipherSuite,
     transcript: HandshakeHash,
     key_schedule: KeyScheduleHandshake,
+    kx_group: NamedGroup,
     offered_cert_compression: bool,
     ech_retry_configs: Option<Vec<EchConfigPayload>>,
 }
@@ -939,6 +1028,7 @@ impl State<ClientConnectionData> for ExpectCertificateRequest {
                 suite: self.suite,
                 transcript: self.transcript,
                 key_schedule: self.key_schedule,
+                kx_group: self.kx_group,
                 client_auth: Some(client_auth),
                 ech_retry_configs: self.ech_retry_configs,
             })
@@ -950,6 +1040,7 @@ impl State<ClientConnectionData> for ExpectCertificateRequest {
                 suite: self.suite,
                 transcript: self.transcript,
                 key_schedule: self.key_schedule,
+                kx_group: self.kx_group,
                 client_auth: Some(client_auth),
                 message_already_in_transcript: false,
                 ech_retry_configs: self.ech_retry_configs,
@@ -969,6 +1060,7 @@ struct ExpectCompressedCertificate {
     suite: &'static Tls13CipherSuite,
     transcript: HandshakeHash,
     key_schedule: KeyScheduleHandshake,
+    kx_group: NamedGroup,
     client_auth: Option<ClientAuthDetails>,
     ech_retry_configs: Option<Vec<EchConfigPayload>>,
 }
@@ -1053,6 +1145,7 @@ impl State<ClientConnectionData> for ExpectCompressedCertificate {
             suite: self.suite,
             transcript: self.transcript,
             key_schedule: self.key_schedule,
+            kx_group: self.kx_group,
             client_auth: self.client_auth,
             message_already_in_transcript: true,
             ech_retry_configs: self.ech_retry_configs,
@@ -1072,6 +1165,7 @@ struct ExpectCertificate {
     suite: &'static Tls13CipherSuite,
     transcript: HandshakeHash,
     key_schedule: KeyScheduleHandshake,
+    kx_group: NamedGroup,
     client_auth: Option<ClientAuthDetails>,
     message_already_in_transcript: bool,
     ech_retry_configs: Option<Vec<EchConfigPayload>>,
@@ -1118,6 +1212,7 @@ impl State<ClientConnectionData> for ExpectCertificate {
             suite: self.suite,
             transcript: self.transcript,
             key_schedule: self.key_schedule,
+            kx_group: self.kx_group,
             server_cert,
             client_auth: self.client_auth,
             ech_retry_configs: self.ech_retry_configs,
@@ -1137,6 +1232,7 @@ struct ExpectCertificateVerify<'a> {
     suite: &'static Tls13CipherSuite,
     transcript: HandshakeHash,
     key_schedule: KeyScheduleHandshake,
+    kx_group: NamedGroup,
     server_cert: ServerCertDetails<'a>,
     client_auth: Option<ClientAuthDetails>,
     ech_retry_configs: Option<Vec<EchConfigPayload>>,
@@ -1208,6 +1304,7 @@ impl State<ClientConnectionData> for ExpectCertificateVerify<'_> {
             suite: self.suite,
             transcript: self.transcript,
             key_schedule: self.key_schedule,
+            kx_group: self.kx_group,
             client_auth: self.client_auth,
             cert_verified,
             sig_verified,
@@ -1223,6 +1320,7 @@ impl State<ClientConnectionData> for ExpectCertificateVerify<'_> {
             suite: self.suite,
             transcript: self.transcript,
             key_schedule: self.key_schedule,
+            kx_group: self.kx_group,
             server_cert: self.server_cert.into_owned(),
             client_auth: self.client_auth,
             ech_retry_configs: self.ech_retry_configs,
@@ -1315,6 +1413,7 @@ struct ExpectFinished {
     suite: &'static Tls13CipherSuite,
     transcript: HandshakeHash,
     key_schedule: KeyScheduleHandshake,
+    kx_group: NamedGroup,
     client_auth: Option<ClientAuthDetails>,
     cert_verified: verify::ServerCertVerified,
     sig_verified: verify::HandshakeSignatureValid,
@@ -1415,6 +1514,12 @@ impl State<ClientConnectionData> for ExpectFinished {
         emit_finished_tls13(&mut flight, &verify_data);
         flight.finish(cx.common);
 
+        // Remember what KX group the server liked for next time.
+        st.config
+            .resumption
+            .store
+            .set_kx_hint(st.server_name.clone(), st.kx_group);
+
         /* We're now sure this server supports TLS1.3.  But if we run out of TLS1.3 tickets
          * when connecting to it again, we definitely don't want to attempt a TLS1.2 resumption. */
         st.config
@@ -1426,15 +1531,18 @@ impl State<ClientConnectionData> for ExpectFinished {
         cx.common.check_aligned_handshake()?;
         let (key_schedule, resumption) =
             key_schedule_pre_finished.into_traffic(cx.common, st.transcript.current_hash());
-        cx.common
-            .start_traffic(&mut cx.sendable_plaintext);
 
         // Now that we've reached the end of the normal handshake we must enforce ECH acceptance by
         // sending an alert and returning an error (potentially with retry configs) if the server
-        // did not accept our ECH offer.
+        // did not accept our ECH offer. This must happen before the connection is made available
+        // for application data, since the server has only been authenticated for the ECH config's
+        // `public_name`.
         if cx.data.ech_status == EchStatus::Rejected {
             return Err(ech::fatal_alert_required(st.ech_retry_configs, cx.common));
         }
+
+        cx.common
+            .start_traffic(&mut cx.sendable_plaintext);
 
         let st = ExpectTraffic {
             config: st.config.clone(),
@@ -1505,8 +1613,9 @@ impl ExpectTraffic {
         );
 
         if cx.is_quic() {
+            // RFC 9001 section 4.6.1: the only valid `max_early_data_size` is 0xffffffff.
             if let Some(sz) = nst.extensions.max_early_data_size {
-                if sz != 0 && sz != 0xffff_ffff {
+                if sz != 0xffff_ffff {
                     return Err(PeerMisbehaved::InvalidMaxEarlyDataSize.into());
                 }
             }
