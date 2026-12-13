@@ -439,7 +439,10 @@ async fn store_through_the_api() {
         let (status, second) = api
             .post(
                 "/v1/store",
-                &json!({ "party": service_hb, "op": "put", "key": "input/path", "value": "/scratch/in 1.h5" }),
+                &json!({
+                    "party": service_hb,
+                    "op": "put", "key": "input/path", "value": "/scratch/in 1.h5",
+                }),
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{second}");
@@ -481,7 +484,10 @@ async fn store_through_the_api() {
         let (status, again) = api.post("/v1/store", &delete).await;
         assert_eq!(status, StatusCode::OK, "{again}");
         assert_eq!(again["entries"], json!([]), "{again}");
-        assert_eq!(again["revision"], removed["revision"], "no write, no version");
+        assert_eq!(
+            again["revision"], removed["revision"],
+            "no write, no version"
+        );
         let (status, unset) = api
             .post(
                 "/v1/store",
@@ -512,7 +518,10 @@ async fn store_through_the_api() {
             .post("/v1/store", &json!({ "party": lonely_hb, "op": "list" }))
             .await;
         assert_eq!(status, StatusCode::OK, "{listed}");
-        assert_eq!((&listed["client"], &listed["revision"]), (&Value::Null, &json!(0)));
+        assert_eq!(
+            (&listed["client"], &listed["revision"]),
+            (&Value::Null, &json!(0))
+        );
         let entries = listed["entries"].as_array().expect("entries");
         assert!(
             !entries.is_empty()
@@ -585,7 +594,10 @@ async fn store_by_key_through_the_api() {
         let (status, put) = api
             .post(
                 "/v1/store",
-                &json!({ "broker": broker, "rendezvous": "job-17/step.2", "op": "put", "key": "step", "value": "5" }),
+                &json!({
+                    "broker": broker, "rendezvous": "job-17/step.2",
+                    "op": "put", "key": "step", "value": "5",
+                }),
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{put}");
@@ -602,7 +614,10 @@ async fn store_by_key_through_the_api() {
         let (status, got) = api
             .post(
                 "/v1/store",
-                &json!({ "broker": broker, "rendezvous": "job-17/step.2", "party_id": service.id(), "op": "get", "key": "step" }),
+                &json!({
+                    "broker": broker, "rendezvous": "job-17/step.2", "party_id": service.id(),
+                    "op": "get", "key": "step",
+                }),
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{got}");
@@ -610,14 +625,21 @@ async fn store_by_key_through_the_api() {
         let (status, mesh) = api
             .post(
                 "/v1/store",
-                &json!({ "broker": broker, "rendezvous": "job-17/step.2", "op": "get", "key": "nsm_mesh_data" }),
+                &json!({
+                    "broker": broker, "rendezvous": "job-17/step.2",
+                    "op": "get", "key": "nsm_mesh_data",
+                }),
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{mesh}");
         let text = mesh["entries"][0]["value"].as_str().expect("JSON text");
         let data: Value = serde_json::from_str(text).expect("mesh data");
         assert_eq!(data["nsm_mesh_client"], client_hb, "{data}");
-        assert_eq!(data["nsm_mesh_service"], service.bound().to_string(), "{data}");
+        assert_eq!(
+            data["nsm_mesh_service"],
+            service.bound().to_string(),
+            "{data}"
+        );
 
         // The broker's refusals are 400 with the reason.
         for (body, needle) in [
@@ -626,7 +648,10 @@ async fn store_by_key_through_the_api() {
                 "no party under key job-18",
             ),
             (
-                json!({ "broker": broker, "rendezvous": "job-17/step.2", "party_id": 99, "op": "list" }),
+                json!({
+                    "broker": broker, "rendezvous": "job-17/step.2", "party_id": 99,
+                    "op": "list",
+                }),
                 "no party 99 under key job-17/step.2",
             ),
         ] {
@@ -639,13 +664,19 @@ async fn store_by_key_through_the_api() {
         }
         // A body names one form or the other, whole.
         for bad in [
-            json!({ "party": client_hb, "broker": broker, "rendezvous": "job-17/step.2", "op": "list" }),
+            json!({
+                "party": client_hb, "broker": broker, "rendezvous": "job-17/step.2",
+                "op": "list",
+            }),
             json!({ "party": client_hb, "rendezvous": "job-17/step.2", "op": "list" }),
             json!({ "party": client_hb, "party_id": 1, "op": "list" }),
             json!({ "broker": broker, "op": "list" }),
             json!({ "rendezvous": "job-17/step.2", "op": "list" }),
             json!({ "broker": broker, "rendezvous": "a b", "op": "list" }),
-            json!({ "broker": broker, "rendezvous": "job-17/step.2", "party_id": -1, "op": "list" }),
+            json!({
+                "broker": broker, "rendezvous": "job-17/step.2", "party_id": -1,
+                "op": "list",
+            }),
             json!({ "op": "list" }),
         ] {
             let (status, b) = api.post("/v1/store", &bad).await;
@@ -707,7 +738,10 @@ async fn conditional_store_writes_through_the_api() {
         let (status, updated) = api
             .post(
                 "/v1/store",
-                &json!({ "party": service_hb, "op": "put", "key": "task", "value": "c", "if_version": v1 }),
+                &json!({
+                    "party": service_hb,
+                    "op": "put", "key": "task", "value": "c", "if_version": v1,
+                }),
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{updated}");
@@ -744,12 +778,18 @@ async fn conditional_store_writes_through_the_api() {
         let (status, plain) = api
             .post(
                 "/v1/store",
-                &json!({ "party": client_hb, "op": "put", "key": "task", "value": "d", "if_version": null }),
+                &json!({
+                    "party": client_hb,
+                    "op": "put", "key": "task", "value": "d", "if_version": null,
+                }),
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{plain}");
         for bad in [json!(-1), json!("1"), json!(1.5)] {
-            let body = json!({ "party": client_hb, "op": "put", "key": "task", "value": "e", "if_version": bad });
+            let body = json!({
+                "party": client_hb,
+                "op": "put", "key": "task", "value": "e", "if_version": bad,
+            });
             let (status, reply) = api.post("/v1/store", &body).await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {reply}");
         }

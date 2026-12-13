@@ -76,7 +76,10 @@ impl BrokerHandler {
                     RefusalReason::HostMismatch,
                 ));
             }
-            debug!(remote = %peer.remote, advertised = %bind_addr.host, "party advertises an address other than the one it connected from");
+            debug!(
+                remote = %peer.remote, advertised = %bind_addr.host,
+                "party advertises an address other than the one it connected from"
+            );
         }
         let count = self
             .broker

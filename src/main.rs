@@ -241,7 +241,10 @@ async fn run(command: Command, shutdown: CancellationToken) -> Result<ExitCode> 
                     if let Some(service) = current
                         && let Err(e) = print_line(service)
                     {
-                        tracing::warn!(error = %e, "cannot print the new pairing; no longer printing pairings");
+                        tracing::warn!(
+                            error = %e,
+                            "cannot print the new pairing; no longer printing pairings"
+                        );
                         break;
                     }
                 }
