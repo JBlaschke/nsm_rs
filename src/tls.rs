@@ -65,6 +65,9 @@ pub fn install_default_provider() {
     }
     #[cfg(feature = "ring")]
     {
+        // rustls deprecates ring for its lack of post-quantum key exchange,
+        // but the musl, legacy-glibc and FreeBSD builds need it (D11).
+        #[expect(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
 }
