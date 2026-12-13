@@ -25,15 +25,16 @@ RUN --mount=type=bind,source=src,target=src \
     --mount=type=cache,target=/app/target/ \
     --mount=type=cache,target=/usr/local/cargo/git/db \
     --mount=type=cache,target=/usr/local/cargo/registry/ \
-    cargo build --locked --release --bin nsm --no-default-features --features ring && \
-    cp ./target/release/nsm /bin/nsm
+    cargo build --locked --release --bin nsm \
+        --no-default-features --features ring \
+    && cp ./target/release/nsm /bin/nsm
 
 FROM alpine:3.22 AS final
 
 # ca-certificates: platform trust store for TLS clients when no --root-ca is given.
-RUN apk add --no-cache ca-certificates && \
-    adduser --disabled-password --gecos "" --home /nonexistent \
-            --shell /sbin/nologin --no-create-home --uid 10001 appuser
+RUN apk add --no-cache ca-certificates \
+    && adduser --disabled-password --gecos "" --home /nonexistent \
+        --shell /sbin/nologin --no-create-home --uid 10001 appuser
 USER appuser
 
 COPY --from=build /bin/nsm /usr/local/bin/nsm
@@ -45,6 +46,7 @@ EXPOSE 12000
 HEALTHCHECK --interval=30s --timeout=3s CMD ["/usr/local/bin/nsm", "--version"]
 
 ENTRYPOINT ["/usr/local/bin/nsm"]
-CMD ["listen", "--transport", "http", "--bind-port", "12000", "-n", "eth0", "--ip-version", "4"]
+CMD ["listen", "--transport", "http", "--bind-port", "12000", \
+    "-n", "eth0", "--ip-version", "4"]
 
 # TLS variant: mount cert/key, set CERT_PATH / KEY_PATH, and append "--tls".

@@ -41,7 +41,7 @@ jobs:
       - run: cargo build --release --locked --offline
       - name: Package
         run: |
-          set -eu
+          set -euo pipefail
           version=${GITHUB_REF_NAME#v}
           name="nsm-${version}-src-vendored"
           git archive --format=tar --prefix="$name/" HEAD | gzip -9 > "$name.tar.gz"
@@ -92,9 +92,13 @@ jobs:
           merge-multiple: true
       - name: Release notes from the changelog
         run: |
+          set -euo pipefail
           # The section for this version, or the Unreleased section as a fallback.
           version=${GITHUB_REF_NAME#v}
-          section() { awk -v h="$1" '/^## \[/ { p = (index($0, h) > 0); next } p' CHANGELOG.md; }
+          section() {
+              local heading="$1"
+              awk -v h="$heading" '/^## \[/ { p = (index($0, h) > 0); next } p' CHANGELOG.md
+          }
           section "[$version]" > notes.md
           [ -s notes.md ] || section "[Unreleased]" > notes.md
           [ -s notes.md ] || echo "See CHANGELOG.md." > notes.md
