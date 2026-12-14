@@ -120,8 +120,8 @@ reads:
 
 ```json
 {
-  "version": "0.1.0",
-  "protocol_version": 3,
+  "version": "0.2.0",
+  "protocol_version": 4,
   "started_at": 1790845077,
   "uptime_seconds": 3723,
   "bound": "10.0.0.1:12000",
@@ -178,7 +178,7 @@ nsm status 127.0.0.1:9108 --watch 5          # again every 5 seconds until Ctrl-
 ```
 
 ```text
-broker 127.0.0.1:12000   nsm 0.1.0, protocol 3   up 1h 02m 03s, since 2026-10-01T10:00:00Z
+broker 127.0.0.1:12000   nsm 0.2.0, protocol 4   up 1h 02m 03s, since 2026-10-01T10:00:00Z
 parties      3 services (1 unclaimed), 2 clients, 2 keys; 0 in ping mode, 5 heartbeat tasks, 0 failing; 5 of 10000 registrations
 stores       2 stores, 4 entries, 420 bytes (16384 per store at most)
 since start  registrations 5 granted, 1 refused (no_service 1)
