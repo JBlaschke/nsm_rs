@@ -6,8 +6,8 @@
 - No network is needed to build or test: dependencies are vendored under
   `vendor/` and `.cargo/config.toml` points Cargo at them. Use `--offline` to
   be sure nothing reaches out.
-- The default crypto provider (`aws-lc-rs`) needs a C compiler; if you do not
-  have one, build and test with `--no-default-features --features ring`.
+- A C compiler: the crypto provider, `aws-lc-rs`, compiles AWS-LC's C
+  sources. cmake is not needed.
 - Optional tools used by CI, all installable with `cargo install` or
   Homebrew: `cargo-deny`, `cargo-machete`, `cargo-llvm-cov` (needs
   `llvm-tools-preview`, or `LLVM_COV`/`LLVM_PROFDATA` pointing at an LLVM
@@ -20,11 +20,8 @@ Run what CI runs (`.github/workflows/ci.yml`):
 ```bash
 cargo fmt --all -- --check
 cargo clippy --offline --all-targets -- -D warnings
-cargo clippy --offline --all-targets \
-    --no-default-features --features ring -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --offline --no-deps
 cargo test --offline
-cargo test --offline --no-default-features --features ring
 cargo test --offline --test stress -- --ignored
 cargo deny --all-features check
 ```
