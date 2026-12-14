@@ -1044,8 +1044,10 @@ mod tests {
         // `applied` is always sent, and a reply without it decodes as
         // applied: the field was added compatibly.
         assert_eq!(
-            decode(r#"{"type":"stored","client":2,"revision":3,"entries":[{"key":"step","value":"5","version":3}]}"#)
-                .unwrap(),
+            decode(
+                r#"{"type":"stored","client":2,"revision":3,"entries":[{"key":"step","value":"5","version":3}]}"#
+            )
+            .unwrap(),
             msg
         );
         let refused = Message::from(Stored {

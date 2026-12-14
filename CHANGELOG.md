@@ -266,6 +266,10 @@ version: 4.
   ones `clap` 4.6 and `rcgen` 0.14; in the lock file `bytes` 1.12, `ring`
   0.17.14, `hashbrown` 0.17, the ICU crates 2.3 and about ninety more. Only
   `matchit` stays at the version `axum` pins. The yanked `spin` is gone.
+- TLS key exchange follows `rustls` 0.23.49: the aws-lc-rs builds prefer
+  the post-quantum `X25519MLKEM768`, and both providers prefer P-384 over
+  X25519 among the classical groups. The ring builds have no post-quantum
+  key exchange, which is why rustls now deprecates ring (decision D11).
 - Edition 2024 and `rust-version = "1.88"`, the minimum the latest
   dependencies need; CI builds and tests on that toolchain as well as on
   stable. Decision D12.
@@ -344,5 +348,10 @@ version: 4.
   `BytesMut::reserve` overflow) and RUSTSEC-2025-0009 (`ring` 0.17.8, AES
   panic with overflow checks); `cargo audit` and `cargo deny` report nothing
   open, and yanked crates now fail the check.
+- A second update (2026-12-13) closes RUSTSEC-2026-0346 to -0349 (`rustls`
+  0.23.45), RUSTSEC-2026-0382 (`rustls-webpki` 0.103.15, distrusted
+  intermediates), RUSTSEC-2026-0386 (`tokio` 1.53.2, `AsyncFd` unsound),
+  RUSTSEC-2026-0592 (`url` 2.5.8, stack overflow) and RUSTSEC-2026-0649,
+  -0650 and -0659 (`serde_json` 1.0.151).
 - Known open items: the TLS key committed in 2025 (`01a90972`) must be
   rotated, and mutual TLS is not implemented.

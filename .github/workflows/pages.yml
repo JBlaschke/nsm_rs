@@ -34,7 +34,10 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
       - name: Install pandoc
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pandoc
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pandoc
       - name: Render the guides
         run: scripts/render-docs.sh target/doc/guide
         env:

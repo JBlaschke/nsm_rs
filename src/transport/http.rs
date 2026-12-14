@@ -593,7 +593,10 @@ mod tests {
     async fn foreign_replies_timeouts_and_refusals_are_mapped() {
         tokio::time::timeout(DEADLINE, async {
             let client = Client::new(TlsPaths::default(), Timing::fast(), Limits::default());
-            let ping = Message::Ping { id: PartyId(7), token: crate::protocol::message::test_token() };
+            let ping = Message::Ping {
+                id: PartyId(7),
+                token: crate::protocol::message::test_token(),
+            };
 
             // Not our protocol at all: a plain-text error page.
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

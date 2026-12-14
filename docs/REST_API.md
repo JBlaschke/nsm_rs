@@ -5,7 +5,7 @@ without a shell. It is the same code path as the CLI (`nsm::ops`); the request
 bodies are the CLI's option structs serialised as JSON.
 
 ```bash
-nsm serve                                  # 127.0.0.1:8080, no token needed
+nsm serve                                            # 127.0.0.1:8080, no token needed
 nsm serve --bind 0.0.0.0:8080 --token "$NSM_TOKEN"   # any other address needs a token
 ```
 
@@ -84,8 +84,9 @@ Start a service party.
 | `ping` | boolean | no (false) | one-sided liveness |
 
 ```bash
-curl -s -X POST http://127.0.0.1:8080/v1/publish -H 'content-type: application/json' \
-  -d '{"broker":"http://10.0.0.1:12000","key":"1234","service_port":9000,"interface":"hsn0","ip_version":"4"}'
+curl -s -X POST http://127.0.0.1:8080/v1/publish \
+    -H 'content-type: application/json' \
+    -d '{"broker":"http://10.0.0.1:12000","key":"1234","service_port":9000,"interface":"hsn0","ip_version":"4"}'
 ```
 
 ```json
@@ -281,15 +282,17 @@ Job views never contain the registration token or file paths.
 
 ```bash
 B=http://127.0.0.1:8080
-curl -s $B/healthz
-curl -s -X POST $B/v1/publish -d '{"broker":"http://127.0.0.1:12000","key":"77","service_port":9100,"ip_start":"127.","ip_version":"4"}'
-curl -s -X POST $B/v1/claim   -d '{"broker":"http://127.0.0.1:12000","key":"77","ip_start":"127.","ip_version":"4"}'
-curl -s -X POST $B/v1/send    -d '{"party":"<claim bind_addr>","msg":"job 17"}'
-curl -s -X POST $B/v1/collect -d '{"party":"<publish bind_addr>"}'
-curl -s -X POST $B/v1/store   -d '{"party":"<claim bind_addr>","op":"put","key":"step","value":"5"}'
-curl -s -X POST $B/v1/store   -d '{"party":"<publish bind_addr>","op":"get","key":"step"}'
-curl -s -X POST $B/v1/store   -d '{"party":"<publish bind_addr>","op":"list"}'
-curl -s -X POST $B/v1/store   -d '{"party":"<publish bind_addr>","op":"put","key":"step","value":"6","if_version":1}'   # 409 unless step is at version 1
-curl -s -X POST $B/v1/store   -d '{"broker":"http://127.0.0.1:12000","rendezvous":"77","op":"get","key":"nsm_mesh_data"}'   # where key 77's parties listen
-curl -s -X DELETE $B/v1/jobs/2
+curl -s "$B/healthz"
+curl -s -X POST "$B/v1/publish" -d '{"broker":"http://127.0.0.1:12000","key":"77","service_port":9100,"ip_start":"127.","ip_version":"4"}'
+curl -s -X POST "$B/v1/claim" -d '{"broker":"http://127.0.0.1:12000","key":"77","ip_start":"127.","ip_version":"4"}'
+curl -s -X POST "$B/v1/send" -d '{"party":"<claim bind_addr>","msg":"job 17"}'
+curl -s -X POST "$B/v1/collect" -d '{"party":"<publish bind_addr>"}'
+curl -s -X POST "$B/v1/store" -d '{"party":"<claim bind_addr>","op":"put","key":"step","value":"5"}'
+curl -s -X POST "$B/v1/store" -d '{"party":"<publish bind_addr>","op":"get","key":"step"}'
+curl -s -X POST "$B/v1/store" -d '{"party":"<publish bind_addr>","op":"list"}'
+# 409 unless step is at version 1:
+curl -s -X POST "$B/v1/store" -d '{"party":"<publish bind_addr>","op":"put","key":"step","value":"6","if_version":1}'
+# Where key 77's parties listen:
+curl -s -X POST "$B/v1/store" -d '{"broker":"http://127.0.0.1:12000","rendezvous":"77","op":"get","key":"nsm_mesh_data"}'
+curl -s -X DELETE "$B/v1/jobs/2"
 ```

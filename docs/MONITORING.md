@@ -281,7 +281,8 @@ which needs a token; the stack presents the token from the file
 `admin-token.example` (`change-me`):
 
 ```bash
-nsm listen --bind-port 12000 -i 127. --ip-version 4 --admin-bind 0.0.0.0:9108 --admin-token change-me
+nsm listen --bind-port 12000 -i 127. --ip-version 4 \
+    --admin-bind 0.0.0.0:9108 --admin-token change-me
 ```
 
 For a real token, write it to a file and name the file:
@@ -300,7 +301,8 @@ and `NSM_ADMIN_TOKEN_FILE` to the same value), reachable from the host at
 
 ```bash
 docker compose --profile broker up --build
-nsm publish http://127.0.0.1:12000 --bind-port 12010 --service-port 9000 --key 1 -i 127. --ip-version 4
+nsm publish http://127.0.0.1:12000 --bind-port 12010 --service-port 9000 \
+    --key 1 -i 127. --ip-version 4
 ```
 
 Then open <http://localhost:3000/d/nsm-broker>. Prometheus's own view of
@@ -316,8 +318,10 @@ default `$SCRATCH/nsm-monitoring` (then `$TMPDIR/nsm-monitoring`). Nothing
 touches `$HOME` and nothing needs root.
 
 ```bash
-scripts/monitoring-local.sh fetch     # once: download both release tarballs into the work directory
-scripts/monitoring-local.sh start     # write the configuration, start both on loopback, print the URLs
+scripts/monitoring-local.sh fetch     # once: download both release tarballs
+                                      # into the work directory
+scripts/monitoring-local.sh start     # write the configuration, start both
+                                      # on loopback, print the URLs
 scripts/monitoring-local.sh status
 scripts/monitoring-local.sh stop
 ```
@@ -338,7 +342,8 @@ listener on loopback is enough, with no token. To look at the graphs from
 a laptop, forward the two ports over SSH; `start` prints the command:
 
 ```bash
-ssh -L 3000:localhost:3000 -L 9090:localhost:9090 nid001234   # through the login node if needed
+# Through the login node if needed:
+ssh -L 3000:localhost:3000 -L 9090:localhost:9090 nid001234
 ```
 
 and open <http://localhost:3000/d/nsm-broker>. Every variable the script

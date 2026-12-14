@@ -121,7 +121,10 @@ async fn dead_service_is_removed_and_its_client_repaired() {
         assert_eq!(client.service().map(|h| h.id), Some(s2.id()));
         let collected = ops::collect(&client.bound(), c.net()).await.unwrap();
         assert!(
-            matches!(&collected, ops::Collected::Client { service: Some(h), .. } if h.id == s2.id()),
+            matches!(
+                &collected,
+                ops::Collected::Client { service: Some(h), .. } if h.id == s2.id()
+            ),
             "{collected:?}"
         );
         c.stop().await;
@@ -884,9 +887,15 @@ async fn store_by_key_reaches_the_claim_without_a_party_address() {
                 "{t:?}: the second claim through its service"
             );
             // A party under another key is not under this one.
-            let err = ops::store_by_key(&broker, &Key::from(22), Some(client.id()), get("step"), c.net())
-                .await
-                .unwrap_err();
+            let err = ops::store_by_key(
+                &broker,
+                &Key::from(22),
+                Some(client.id()),
+                get("step"),
+                c.net(),
+            )
+            .await
+            .unwrap_err();
             let expected = format!("no party {} under key 22", client.id());
             assert!(
                 matches!(&err, Error::Rejected(r) if *r == expected),
@@ -906,7 +915,10 @@ async fn store_by_key_reaches_the_claim_without_a_party_address() {
                 .await
                 .unwrap();
             assert!(
-                matches!(&reply, Message::Nack { reason } if reason.contains("unexpected store_by_key")),
+                matches!(
+                    &reply,
+                    Message::Nack { reason } if reason.contains("unexpected store_by_key")
+                ),
                 "{t:?}: {reply:?}"
             );
             c.stop().await;
