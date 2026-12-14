@@ -5,6 +5,50 @@ All notable changes to NSM are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-14
+
+Everything below compares against 0.1.1. Wire protocol version: 4,
+unchanged.
+
+### Breaking changes
+
+- **No crypto provider features.** The `aws-lc-rs` and `ring` features are
+  gone, so `--features ring` and `--features aws-lc-rs` are errors: rustls
+  uses aws-lc-rs on every build, and building needs a C compiler on every
+  platform (no cmake). rustls deprecates ring, which has no post-quantum key
+  exchange; the static musl, glibc 2.17 and FreeBSD binaries and the
+  container image, which used ring, now prefer `X25519MLKEM768` like the
+  rest. Decision D11.
+
+### Changed
+
+- TLS key exchange follows `rustls` 0.23.49: every build prefers the
+  post-quantum `X25519MLKEM768`, and P-384 over X25519 among the classical
+  groups (decision D11).
+- The static musl binaries and the container image compile AWS-LC against
+  the Linux kernel headers, so that on kernels older than 3.17, such as
+  CentOS 7's, it reads randomness from `/dev/urandom` instead of aborting;
+  the binaries workflow checks every Linux binary for that fallback. CI
+  builds and tests once per platform instead of once per crypto provider.
+
+### Security
+
+- An update on 2026-12-13 closes RUSTSEC-2026-0346 to -0349 (`rustls`
+  0.23.45), RUSTSEC-2026-0382 (`rustls-webpki` 0.103.15, distrusted
+  intermediates), RUSTSEC-2026-0386 (`tokio` 1.53.2, `AsyncFd` unsound),
+  RUSTSEC-2026-0592 (`url` 2.5.8, stack overflow) and RUSTSEC-2026-0649,
+  -0650 and -0659 (`serde_json` 1.0.151).
+- An update on 2026-12-14 replaces crates yanked from crates.io:
+  `pin-project-lite` 0.2.17 (now 0.2.19) and `serde`, `serde_core` and
+  `serde_derive` 1.0.229 (now 1.0.230). CI's `cargo deny` had passed without
+  checking for yanked crates: in the checkout, which reads `vendor/`, cargo
+  never fetches the crates.io index that the check reads. CI now runs it on
+  a copy of the crate outside the checkout, and fails when it cannot check.
+- Known open items, unchanged since 0.1.1: the TLS key committed in 2025
+  (`01a90972`) must be rotated, and mutual TLS is not implemented.
+
+## [0.1.1] - 2026-10-07
+
 The 2026-09 cleanup rewrote the backend once for every transport. Everything
 below compares against the last pre-cleanup state of `main`. Wire protocol
 version: 4.
@@ -29,13 +73,6 @@ version: 4.
   names the trust anchors; the platform trust store is only used with the new
   `--system-roots`. Trust anchors no longer travel in the registration
   payload, and a TLS connection never falls back to plaintext. Decision D10.
-- **No crypto provider features.** The `aws-lc-rs` and `ring` features are
-  gone, so `--features ring` and `--features aws-lc-rs` are errors: rustls
-  uses aws-lc-rs on every build, and building needs a C compiler on every
-  platform (no cmake). rustls deprecates ring, which has no post-quantum key
-  exchange; the static musl, glibc 2.17 and FreeBSD binaries and the
-  container image, which used ring, now prefer `X25519MLKEM768` like the
-  rest. Decision D11.
 - **Claims are exclusive** until the client is removed. The 60-second lease
   that re-issued a live service to a second client is gone. Decision D7.
 - **Failure detection** actually applies the threshold: a party is removed
@@ -215,15 +252,15 @@ version: 4.
   `cli::StoreWhere`, `rest::StoreBody::target`. Decisions D27 and D28.
 - Graceful shutdown on Ctrl-C and SIGTERM.
 - Tests: 160+ unit tests, end-to-end tests over all four transports, control
-  plane and binary tests, a stress test; CI on Linux and macOS, plus
-  rustdoc, clippy, cargo-deny, cargo-machete, a Docker build and a coverage
-  floor.
+  plane and binary tests, a stress test; CI on Linux and macOS with both
+  crypto providers, plus rustdoc, clippy, cargo-deny, cargo-machete, a Docker
+  build and a coverage floor.
 - Documentation: README with the full command-line reference,
   `docs/ARCHITECTURE.md`, `docs/PROTOCOL.md`, `docs/REST_API.md`,
   `CONTRIBUTING.md`, this changelog, rustdoc on every public item, and a
   Pages workflow publishing all of it.
-- A rustls crypto provider that is compiled in and installed: aws-lc-rs, on
-  every build and platform. Decision D11.
+- Crypto provider features that work: `aws-lc-rs` (default) and `ring` (pure
+  Rust, for static musl builds and the Docker image). Decision D11.
 - The broker counts what it does (decisions D21 and D22):
   requests by kind and outcome, registrations granted and refused by
   reason, removals by role and reason, re-pairings, heartbeats by outcome
@@ -273,22 +310,19 @@ version: 4.
   ones `clap` 4.6 and `rcgen` 0.14; in the lock file `bytes` 1.12, `ring`
   0.17.14, `hashbrown` 0.17, the ICU crates 2.3 and about ninety more. Only
   `matchit` stays at the version `axum` pins. The yanked `spin` is gone.
-- TLS key exchange follows `rustls` 0.23.49: every build prefers the
-  post-quantum `X25519MLKEM768`, and P-384 over X25519 among the classical
-  groups (decision D11).
 - Edition 2024 and `rust-version = "1.88"`, the minimum the latest
   dependencies need; CI builds and tests on that toolchain as well as on
   stable. Decision D12.
 - `tokio` and `hyper-util` are enabled with only the features the code uses
   instead of `full`.
 - Release automation: tagging `vX.Y.Z` runs the binaries workflow, which
-  builds `nsm` for Linux on x86_64 and aarch64 three ways (against glibc
-  2.28, against glibc 2.17 and as a static musl binary), for macOS on Intel
-  and Apple silicon and for FreeBSD 14, all with `aws-lc-rs`, and runs
-  every binary where it can run (the glibc 2.17 builds on CentOS 7, the
-  FreeBSD build in a FreeBSD virtual machine); the release adds a vendored
-  source tarball for air-gapped builds and the container image on GHCR,
-  and is published with the changelog section as notes. The
+  builds `nsm` for Linux on x86_64 and aarch64 three ways (against glibc 2.28
+  with `aws-lc-rs`, against glibc 2.17 and as a static musl binary with
+  `ring`), for macOS on Intel and Apple silicon (`aws-lc-rs`) and for FreeBSD
+  14 (`ring`), and runs every binary where it can run (the glibc 2.17 builds
+  on CentOS 7, the FreeBSD build in a FreeBSD virtual machine); the release
+  adds a vendored source tarball for air-gapped builds and the container
+  image on GHCR, and is published with the changelog section as notes. The
   binaries workflow also runs on every push to `main` and replaces the
   pre-release tagged `dev` on the releases page with that commit's tarballs
   (`nsm-dev-<platform>.tar.gz`), so the newest `main` is always
@@ -304,8 +338,8 @@ version: 4.
   silently keeping a stale address.
 - `Addr` stores IP literals in canonical form, so `::1` and `0::1` are the
   same host.
-- The Dockerfile builds a static musl binary and runs as an unprivileged
-  user; the compose file and Kubernetes notes were updated.
+- The Dockerfile builds a static musl binary with `ring` and runs as an
+  unprivileged user; the compose file and Kubernetes notes were updated.
 
 ### Removed
 
@@ -354,16 +388,9 @@ version: 4.
   `BytesMut::reserve` overflow) and RUSTSEC-2025-0009 (`ring` 0.17.8, AES
   panic with overflow checks); `cargo audit` and `cargo deny` report nothing
   open, and yanked crates now fail the check.
-- A second update (2026-12-13) closes RUSTSEC-2026-0346 to -0349 (`rustls`
-  0.23.45), RUSTSEC-2026-0382 (`rustls-webpki` 0.103.15, distrusted
-  intermediates), RUSTSEC-2026-0386 (`tokio` 1.53.2, `AsyncFd` unsound),
-  RUSTSEC-2026-0592 (`url` 2.5.8, stack overflow) and RUSTSEC-2026-0649,
-  -0650 and -0659 (`serde_json` 1.0.151).
-- A third update (2026-12-14) replaces crates yanked from crates.io:
-  `pin-project-lite` 0.2.17 (now 0.2.19) and `serde`, `serde_core` and
-  `serde_derive` 1.0.229 (now 1.0.230). CI's `cargo deny` had passed without
-  checking for yanked crates: in the checkout, which reads `vendor/`, cargo
-  never fetches the crates.io index that the check reads. CI now runs it on
-  a copy of the crate outside the checkout, and fails when it cannot check.
 - Known open items: the TLS key committed in 2025 (`01a90972`) must be
   rotated, and mutual TLS is not implemented.
+
+[Unreleased]: https://github.com/JBlaschke/nsm_rs/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/JBlaschke/nsm_rs/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/JBlaschke/nsm_rs/releases/tag/v0.1.1
