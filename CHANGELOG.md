@@ -353,5 +353,11 @@ version: 4.
   intermediates), RUSTSEC-2026-0386 (`tokio` 1.53.2, `AsyncFd` unsound),
   RUSTSEC-2026-0592 (`url` 2.5.8, stack overflow) and RUSTSEC-2026-0649,
   -0650 and -0659 (`serde_json` 1.0.151).
+- A third update (2026-12-14) replaces crates yanked from crates.io:
+  `pin-project-lite` 0.2.17 (now 0.2.19) and `serde`, `serde_core` and
+  `serde_derive` 1.0.229 (now 1.0.230). CI's `cargo deny` had passed without
+  checking for yanked crates: in the checkout, which reads `vendor/`, cargo
+  never fetches the crates.io index that the check reads. CI now runs it on
+  a copy of the crate outside the checkout, and fails when it cannot check.
 - Known open items: the TLS key committed in 2025 (`01a90972`) must be
   rotated, and mutual TLS is not implemented.

@@ -95,15 +95,26 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      # Advisories (RustSec), licenses, sources and duplicate versions, as
-      # configured in deny.toml. --all-features covers both crypto providers.
-      - uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check
-          arguments: --all-features
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-machete
+          tool: cargo-deny, cargo-machete
+      # Advisories (RustSec), yanked crates, licenses, sources and duplicate
+      # versions, as configured in deny.toml. --all-features covers both
+      # crypto providers. cargo-deny reads yanked versions from cargo's cache
+      # of the crates.io index, which it fills by running `cargo fetch`. In
+      # the checkout, .cargo/config.toml points cargo at vendor/ and the
+      # cache stays empty, so run it on a copy outside the checkout, with
+      # network, and fail when a crate is missing from the index.
+      - name: cargo deny
+        env:
+          CARGO_NET_OFFLINE: "false"
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d)
+          cp Cargo.toml Cargo.lock deny.toml "$dir"/
+          cp -R src tests "$dir"/
+          cd "$dir"
+          cargo deny --locked --all-features check --deny index-failure
       # cargo-machete scans every Cargo.toml below the directory it is given,
       # vendor/ included; point it at a copy that holds only this crate.
       - name: cargo machete
