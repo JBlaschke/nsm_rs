@@ -225,19 +225,10 @@ pub(super) fn build_client(client: &Client, tls: bool) -> Result<reqwest::Client
         // Never used for TLS (plain URLs only), but reqwest builds its TLS
         // connector eagerly; an empty root store keeps it away from the
         // platform trust store.
-        crate::tls::install_default_provider();
-        rustls::ClientConfig::builder_with_provider(
-            rustls::crypto::CryptoProvider::get_default()
-                .cloned()
-                .ok_or_else(|| {
-                    Error::config(
-                        "no rustls crypto provider is compiled in; build with the `aws-lc-rs` or `ring` feature",
-                    )
-                })?,
-        )
-        .with_safe_default_protocol_versions()?
-        .with_root_certificates(rustls::RootCertStore::empty())
-        .with_no_client_auth()
+        rustls::ClientConfig::builder_with_provider(crate::tls::provider())
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth()
     };
     builder
         .use_preconfigured_tls(config)

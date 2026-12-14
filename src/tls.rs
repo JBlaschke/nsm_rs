@@ -25,9 +25,9 @@
 //!   present no certificate. Mutual TLS, with authorisation bound to the client
 //!   certificate, is a listed follow-up (decision D10 in `docs/ARCHITECTURE.md`).
 //!
-//! The rustls [`CryptoProvider`] is selected by the crate features
-//! (`aws-lc-rs`, the default, or `ring`) and installed once per process by
-//! [`install_default_provider`]; `main` calls it before anything else.
+//! The rustls [`CryptoProvider`] is aws-lc-rs on every build (decision D11)
+//! and is installed once per process by [`install_default_provider`]; `main`
+//! calls it before anything else.
 //!
 //! HPC compute nodes and minimal container images frequently have no system
 //! trust store at all. On such hosts `--system-roots` fails with
@@ -47,52 +47,34 @@ use tracing::{debug, warn};
 use crate::config::TlsPaths;
 use crate::error::{Error, Result};
 
-/// Install the process-wide rustls [`CryptoProvider`] selected by the crate
-/// features, exactly once.
-///
-/// With the `aws-lc-rs` feature (the default) this installs aws-lc-rs; with
-/// only `ring` it installs ring. If both features are enabled aws-lc-rs wins
-/// and the second, failing installation is ignored on purpose. With neither
-/// feature the function does nothing and [`server_config`]/[`client_config`]
-/// return a configuration error instead of panicking.
+/// Install aws-lc-rs as the process-wide rustls [`CryptoProvider`].
 ///
 /// Calling this more than once is harmless: rustls keeps the first provider
 /// and the later attempts return an error that is discarded here.
 pub fn install_default_provider() {
-    #[cfg(feature = "aws-lc-rs")]
-    {
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    }
-    #[cfg(feature = "ring")]
-    {
-        // rustls deprecates ring for its lack of post-quantum key exchange,
-        // but the musl, legacy-glibc and FreeBSD builds need it (D11).
-        #[expect(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    }
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 }
 
-/// The installed provider, installing the feature-selected one on demand so
-/// that a caller who forgot [`install_default_provider`] gets an error or a
-/// working configuration rather than rustls' panic.
-fn provider() -> Result<Arc<CryptoProvider>> {
+/// The installed provider, installing aws-lc-rs on demand so that a caller
+/// who forgot [`install_default_provider`] gets a working configuration
+/// rather than rustls' panic.
+pub(crate) fn provider() -> Arc<CryptoProvider> {
     if let Some(provider) = CryptoProvider::get_default() {
-        return Ok(Arc::clone(provider));
+        return Arc::clone(provider);
     }
     install_default_provider();
-    CryptoProvider::get_default()
-        .map(Arc::clone)
-        .ok_or_else(|| {
-            Error::config(
-                "no rustls crypto provider is compiled in; build with the `aws-lc-rs` or `ring` feature",
-            )
-        })
+    // rustls has a default after any installation attempt; the fallback
+    // only spares an `expect`.
+    CryptoProvider::get_default().map_or_else(
+        || Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
+        Arc::clone,
+    )
 }
 
 /// Fill `buf` with cryptographically secure random bytes from the installed
 /// crypto provider (used for registration tokens).
 pub fn fill_random(buf: &mut [u8]) -> Result<()> {
-    provider()?
+    provider()
         .secure_random
         .fill(buf)
         .map_err(|_| Error::config("the crypto provider could not produce random bytes"))
@@ -243,7 +225,7 @@ pub fn server_config(paths: &TlsPaths, alpn: &[&str]) -> Result<Arc<ServerConfig
     };
     let certs = load_certs(cert_path)?;
     let key = load_private_key(key_path)?;
-    let mut config = ServerConfig::builder_with_provider(provider()?)
+    let mut config = ServerConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()
         .with_single_cert(certs, key)?;
@@ -258,7 +240,7 @@ pub fn server_config(paths: &TlsPaths, alpn: &[&str]) -> Result<Arc<ServerConfig
 /// Errors are those of [`root_store`].
 pub fn client_config(paths: &TlsPaths, alpn: &[&str]) -> Result<Arc<ClientConfig>> {
     let roots = root_store(paths.root_ca.as_deref(), paths.system_roots)?;
-    let mut config = ClientConfig::builder_with_provider(provider()?)
+    let mut config = ClientConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()?
         .with_root_certificates(roots)
         .with_no_client_auth();
@@ -356,7 +338,6 @@ mod tests {
     fn install_default_provider_is_idempotent() {
         install_default_provider();
         install_default_provider();
-        #[cfg(any(feature = "aws-lc-rs", feature = "ring"))]
         assert!(CryptoProvider::get_default().is_some());
     }
 

@@ -48,18 +48,20 @@ nsm-dev-x86_64-unknown-linux-gnu/nsm --version
 
 Take the platform whose suffix fits your system:
 
-| Tarball suffix | Runs on | TLS provider |
-|---|---|---|
-| `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` | Linux with glibc 2.28 or newer (RHEL 8, Ubuntu 20.04, Debian 10, SLES 15 SP3, and newer) | `aws-lc-rs` |
-| `x86_64-unknown-linux-gnu-glibc2.17`, `aarch64-unknown-linux-gnu-glibc2.17` | Linux with glibc 2.17 or newer (RHEL and CentOS 7, and newer) | `ring` |
-| `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` | any Linux: static, no dynamic dependencies | `ring` |
-| `x86_64-apple-darwin` | macOS 10.12 or newer on Intel | `aws-lc-rs` |
-| `aarch64-apple-darwin` | macOS 11 or newer on Apple silicon | `aws-lc-rs` |
-| `x86_64-unknown-freebsd` | FreeBSD 14 or newer | `ring` |
+| Tarball suffix | Runs on |
+|---|---|
+| `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` | Linux with glibc 2.28 or newer (RHEL 8, Ubuntu 20.04, Debian 10, SLES 15 SP3, and newer) |
+| `x86_64-unknown-linux-gnu-glibc2.17`, `aarch64-unknown-linux-gnu-glibc2.17` | Linux with glibc 2.17 or newer (RHEL and CentOS 7, and newer) |
+| `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` | any Linux: static, no dynamic dependencies |
+| `x86_64-apple-darwin` | macOS 10.12 or newer on Intel |
+| `aarch64-apple-darwin` | macOS 11 or newer on Apple silicon |
+| `x86_64-unknown-freebsd` | FreeBSD 14 or newer |
 
 A binary built against an older glibc runs on every newer one, so the
 `glibc2.17` build is the one for a system whose `ldd --version` is below
-2.28, and the musl build the one for a minimal image. The binaries workflow
+2.28, and the musl build the one for a minimal image. Every build uses the
+same TLS crypto provider, `aws-lc-rs`, with post-quantum key exchange
+(`X25519MLKEM768`) preferred. The binaries workflow
 ([`.github/workflows/binaries.yml`](.github/workflows/binaries.yml)) builds
 all of them from one commit and runs each where it can run, on every push
 to `main`, on a release tag and on a pull request that changes the build.
@@ -77,19 +79,18 @@ minimum supported Rust is 1.88 (`rust-version` in `Cargo.toml`, edition 2024);
 CI builds and tests on it as well as on stable.
 
 TLS uses [rustls](https://github.com/rustls/rustls) with the `aws-lc-rs` crypto
-provider by default, which needs a C compiler (and cmake on some targets). For
-a static musl build, or on hosts without a C toolchain, use the pure-Rust
-provider instead; exactly one provider must be enabled:
-
-```bash
-cargo build --release --no-default-features --features ring
-```
+provider, which compiles AWS-LC's C sources, so a build needs a C compiler
+(cmake is not needed). A static musl build also needs a C compiler for musl,
+such as `musl-gcc` from Debian's and Ubuntu's `musl-tools`:
 
 ```bash
 rustup target add x86_64-unknown-linux-musl
-cargo build --release --target x86_64-unknown-linux-musl \
-    --no-default-features --features ring
+cargo build --release --target x86_64-unknown-linux-musl
 ```
+
+For the kernel headers that let such a binary fall back to `/dev/urandom` on
+kernels older than 3.17, see the `linux-musl` job in
+[`.github/workflows/binaries.yml`](.github/workflows/binaries.yml).
 
 ## How it works
 
@@ -673,8 +674,8 @@ serve --token`) and `NSM_ADMIN_TOKEN` (default for `nsm listen
 
 ## Deployment
 
-**Docker.** The [`Dockerfile`](./Dockerfile) builds a static musl binary with
-the `ring` provider and runs it as an unprivileged user on Alpine:
+**Docker.** The [`Dockerfile`](./Dockerfile) builds a static musl binary and
+runs it as an unprivileged user on Alpine:
 
 ```bash
 docker build -t nsm .
@@ -706,11 +707,10 @@ controller should start parties over HTTP.
 
 ## Notes for HPC systems
 
-- **Static binary.** Build with `--no-default-features --features ring` for a
-  musl target, or take a release's `musl` tarball; the result has no dynamic
-  dependencies and runs on compute nodes with a minimal image. Nothing needs
-  a C toolchain or cmake with the `ring` provider. On a login node with an
-  old glibc (`ldd --version` below 2.28), the `glibc2.17` tarball runs too.
+- **Static binary.** Take a release's `musl` tarball, or build for a musl
+  target (see [Building](#building)); the result has no dynamic dependencies
+  and runs on compute nodes with a minimal image. On a login node with an old
+  glibc (`ldd --version` below 2.28), the `glibc2.17` tarball runs too.
 - **Offline builds.** `vendor/` and `.cargo/config.toml` make every build
   offline; no registry access is needed on the login or build node.
 - **Interface selection.** Nodes usually have several interfaces (management,

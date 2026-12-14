@@ -29,6 +29,13 @@ version: 4.
   names the trust anchors; the platform trust store is only used with the new
   `--system-roots`. Trust anchors no longer travel in the registration
   payload, and a TLS connection never falls back to plaintext. Decision D10.
+- **No crypto provider features.** The `aws-lc-rs` and `ring` features are
+  gone, so `--features ring` and `--features aws-lc-rs` are errors: rustls
+  uses aws-lc-rs on every build, and building needs a C compiler on every
+  platform (no cmake). rustls deprecates ring, which has no post-quantum key
+  exchange; the static musl, glibc 2.17 and FreeBSD binaries and the
+  container image, which used ring, now prefer `X25519MLKEM768` like the
+  rest. Decision D11.
 - **Claims are exclusive** until the client is removed. The 60-second lease
   that re-issued a live service to a second client is gone. Decision D7.
 - **Failure detection** actually applies the threshold: a party is removed
@@ -208,15 +215,15 @@ version: 4.
   `cli::StoreWhere`, `rest::StoreBody::target`. Decisions D27 and D28.
 - Graceful shutdown on Ctrl-C and SIGTERM.
 - Tests: 160+ unit tests, end-to-end tests over all four transports, control
-  plane and binary tests, a stress test; CI on Linux and macOS with both
-  crypto providers, plus rustdoc, clippy, cargo-deny, cargo-machete, a Docker
-  build and a coverage floor.
+  plane and binary tests, a stress test; CI on Linux and macOS, plus
+  rustdoc, clippy, cargo-deny, cargo-machete, a Docker build and a coverage
+  floor.
 - Documentation: README with the full command-line reference,
   `docs/ARCHITECTURE.md`, `docs/PROTOCOL.md`, `docs/REST_API.md`,
   `CONTRIBUTING.md`, this changelog, rustdoc on every public item, and a
   Pages workflow publishing all of it.
-- Crypto provider features that work: `aws-lc-rs` (default) and `ring` (pure
-  Rust, for static musl builds and the Docker image). Decision D11.
+- A rustls crypto provider that is compiled in and installed: aws-lc-rs, on
+  every build and platform. Decision D11.
 - The broker counts what it does (decisions D21 and D22):
   requests by kind and outcome, registrations granted and refused by
   reason, removals by role and reason, re-pairings, heartbeats by outcome
@@ -266,23 +273,22 @@ version: 4.
   ones `clap` 4.6 and `rcgen` 0.14; in the lock file `bytes` 1.12, `ring`
   0.17.14, `hashbrown` 0.17, the ICU crates 2.3 and about ninety more. Only
   `matchit` stays at the version `axum` pins. The yanked `spin` is gone.
-- TLS key exchange follows `rustls` 0.23.49: the aws-lc-rs builds prefer
-  the post-quantum `X25519MLKEM768`, and both providers prefer P-384 over
-  X25519 among the classical groups. The ring builds have no post-quantum
-  key exchange, which is why rustls now deprecates ring (decision D11).
+- TLS key exchange follows `rustls` 0.23.49: every build prefers the
+  post-quantum `X25519MLKEM768`, and P-384 over X25519 among the classical
+  groups (decision D11).
 - Edition 2024 and `rust-version = "1.88"`, the minimum the latest
   dependencies need; CI builds and tests on that toolchain as well as on
   stable. Decision D12.
 - `tokio` and `hyper-util` are enabled with only the features the code uses
   instead of `full`.
 - Release automation: tagging `vX.Y.Z` runs the binaries workflow, which
-  builds `nsm` for Linux on x86_64 and aarch64 three ways (against glibc 2.28
-  with `aws-lc-rs`, against glibc 2.17 and as a static musl binary with
-  `ring`), for macOS on Intel and Apple silicon (`aws-lc-rs`) and for FreeBSD
-  14 (`ring`), and runs every binary where it can run (the glibc 2.17 builds
-  on CentOS 7, the FreeBSD build in a FreeBSD virtual machine); the release
-  adds a vendored source tarball for air-gapped builds and the container
-  image on GHCR, and is published with the changelog section as notes. The
+  builds `nsm` for Linux on x86_64 and aarch64 three ways (against glibc
+  2.28, against glibc 2.17 and as a static musl binary), for macOS on Intel
+  and Apple silicon and for FreeBSD 14, all with `aws-lc-rs`, and runs
+  every binary where it can run (the glibc 2.17 builds on CentOS 7, the
+  FreeBSD build in a FreeBSD virtual machine); the release adds a vendored
+  source tarball for air-gapped builds and the container image on GHCR,
+  and is published with the changelog section as notes. The
   binaries workflow also runs on every push to `main` and replaces the
   pre-release tagged `dev` on the releases page with that commit's tarballs
   (`nsm-dev-<platform>.tar.gz`), so the newest `main` is always
@@ -298,8 +304,8 @@ version: 4.
   silently keeping a stale address.
 - `Addr` stores IP literals in canonical form, so `::1` and `0::1` are the
   same host.
-- The Dockerfile builds a static musl binary with `ring` and runs as an
-  unprivileged user; the compose file and Kubernetes notes were updated.
+- The Dockerfile builds a static musl binary and runs as an unprivileged
+  user; the compose file and Kubernetes notes were updated.
 
 ### Removed
 

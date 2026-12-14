@@ -6,14 +6,17 @@
 #   docker build -t nsm .
 #   docker run --rm -p 12000:12000 nsm
 #
-# The musl build uses the pure-Rust `ring` crypto provider so no cmake or C
-# toolchain beyond musl-dev is needed.
+# The crypto provider, aws-lc-rs, compiles AWS-LC's C sources with the gcc
+# that the Rust Alpine image ships; no cmake is needed.
 
 ARG RUST_VERSION=1.98
 
 FROM rust:${RUST_VERSION}-alpine AS build
 WORKDIR /app
-RUN apk add --no-cache musl-dev
+# musl-dev: the C library headers. linux-headers: <linux/random.h>, without
+# which AWS-LC reads entropy with getentropy() alone and aborts on kernels
+# older than 3.17 (CentOS 7) instead of falling back to /dev/urandom.
+RUN apk add --no-cache musl-dev linux-headers
 
 # Dependencies are fetched from crates.io with Cargo.lock enforced (--locked);
 # the in-repo vendor/ directory is not used inside the image. README.md is the
@@ -26,7 +29,6 @@ RUN --mount=type=bind,source=src,target=src \
     --mount=type=cache,target=/usr/local/cargo/git/db \
     --mount=type=cache,target=/usr/local/cargo/registry/ \
     cargo build --locked --release --bin nsm \
-        --no-default-features --features ring \
     && cp ./target/release/nsm /bin/nsm
 
 FROM alpine:3.22 AS final

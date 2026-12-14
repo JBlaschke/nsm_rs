@@ -60,7 +60,7 @@ One library crate, `nsm`, and one binary of the same name built from
 | `error` | the crate `Error` and `Result`; nothing below `main` panics on peer input or exits the process |
 | `net` | `Addr` (transport, host, port; text form on the wire) and local interface enumeration with the `--name`/`--ip-start`/`--ip-version` filters |
 | `protocol` | the tagged `Message` enum, the records it carries, JSON encoding and the length-prefixed `MessageCodec` for streams |
-| `tls` | rustls server and client configuration from PEM files; the trust model in one place; crypto provider selection |
+| `tls` | rustls server and client configuration from PEM files; the trust model in one place; installing the crypto provider (aws-lc-rs) |
 | `transport` | one request, one reply over TCP, TLS, HTTP or HTTPS behind the `Handler` trait, `serve()` and `Client::call()` |
 | `broker` | `Registry` (pure, synchronous state), `Store` (the key-value store each claim shares with its service), `Broker` (monitor tasks and removal), `BrokerHandler` (admission and dispatch), `Metrics` and `Status` (what the broker counts), the admin listener that reports them, `listen()` |
 | `party` | `Session` (bind, register, stay alive), `PartyHandler`, `PartyState` |
@@ -412,28 +412,29 @@ misconfiguration; registration retries only on the former.
   discipline, a closed stdout, complete sessions with the store, SIGTERM.
 - **`tests/stress.rs`** (`--ignored`): 50 services and 50 clients, text and
   store traffic, churn.
-- CI enforces formatting, clippy for both providers, rustdoc, cargo-deny,
-  cargo-machete, a Docker build and a line-coverage floor.
+- CI enforces formatting, clippy, rustdoc, cargo-deny, cargo-machete, a
+  Docker build and a line-coverage floor.
 
 ## 10. Build
 
-Two mutually exclusive features select the rustls crypto provider:
-`aws-lc-rs` (default; needs a C toolchain) and `ring` (pure Rust; used for
-the static musl, the legacy-glibc and the FreeBSD builds and the Docker
-image). Dependencies are vendored; `.cargo/config.toml` makes every build
-offline. Release builds keep overflow checks on.
+The rustls crypto provider is aws-lc-rs on every build (D11). Its C sources
+(AWS-LC) are compiled by the target's C compiler through the `cc` crate;
+cmake is not needed. Dependencies are vendored; `.cargo/config.toml` makes
+every build offline. Release builds keep overflow checks on.
 
 The binaries workflow (`.github/workflows/binaries.yml`) builds nine
 binaries from one commit and runs each where it can run: Linux x86_64 and
-aarch64 against glibc 2.28 (`aws-lc-rs`, in the manylinux_2_28 image),
-against glibc 2.17 (`ring`, linked by zig against that version's stubs and
-run on CentOS 7) and as static musl binaries (`ring`), macOS on Intel and on
-Apple silicon (`aws-lc-rs`, each on its own runner), and FreeBSD 14 (`ring`,
-cross-compiled with clang against a FreeBSD 14 sysroot and run in a FreeBSD
-virtual machine). The README's table under Downloads says which tarball
-runs where; `scripts/package.sh` packs them. A push to `main` replaces the
-pre-release tagged `dev` on the releases page with its tarballs; a `v*` tag
-publishes a versioned release through the release workflow.
+aarch64 against glibc 2.28 (in the manylinux_2_28 image), against glibc
+2.17 (compiled and linked by zig against that version's stubs and run on
+CentOS 7) and as static musl binaries (with `musl-gcc` and the kernel
+headers, so that AWS-LC falls back to `/dev/urandom` on kernels without
+`getrandom`), macOS on Intel and on Apple silicon (each on its own runner),
+and FreeBSD 14 (cross-compiled with clang against a FreeBSD 14 sysroot and
+run in a FreeBSD virtual machine). The README's table under Downloads says
+which tarball runs where; `scripts/package.sh` packs them. A push to `main`
+replaces the pre-release tagged `dev` on the releases page with its
+tarballs; a `v*` tag publishes a versioned release through the release
+workflow.
 
 ## 11. Design decisions
 
@@ -464,7 +465,7 @@ where they are decisions K1 to K4.
 | D8 | Liveness is one heartbeat task per two-sided party and a sweeper for ping-mode parties; a party is removed after `fail_threshold` consecutive failures. Every interval and threshold lives in `Timing`, overridable from the CLI; broker and parties should agree on the values. |
 | D9 | The control plane binds loopback by default, requires a bearer token elsewhere, answers long-running operations with a job, and never takes file paths from a request. |
 | D10 | Trust anchors are operator configuration (`--root-ca`, or `--system-roots` as an explicit opt-in) and never travel on the wire; a connection configured for TLS never falls back to plaintext. Mutual TLS is a follow-up ([#7](https://github.com/JBlaschke/nsm_rs/issues/7)). |
-| D11 | The rustls crypto provider is a feature: `aws-lc-rs` (default) or `ring` (pure Rust, used for the static musl, the legacy-glibc and the FreeBSD builds and the container image); exactly one is installed per process. |
+| D11 | The rustls crypto provider is aws-lc-rs on every build and platform, with no feature to choose another; `tls::install_default_provider` installs it once per process. It prefers post-quantum key exchange (`X25519MLKEM768`). rustls deprecates ring, which has none, so the `ring` and `aws-lc-rs` features that chose between the two up to 0.1.1 are gone, and the static musl, legacy-glibc and FreeBSD builds and the container image compile AWS-LC's C sources too. |
 | D12 | Edition 2024 and `rust-version = "1.88"`, the minimum the current dependencies need; CI builds and tests on that toolchain as well as on stable. |
 | D13 | A party's `Role` is a protocol type (`service` / `client`), and the reply to `collect` names it, so a reply says which of its fields apply instead of leaving the asker to guess; `ops::Collected` is an enum keyed by the role. Protocol version 2. |
 | D14 | A client's pairing is a `tokio::sync::watch` channel (`Session::pairings`), not a slot: `nsm claim` prints one stdout line per pairing, the first at registration and one more each time the broker re-pairs it, so the last line is always the current service. |
