@@ -5,6 +5,8 @@ All notable changes to NSM are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-14
+
 Everything below compares against 0.1.1. Wire protocol version: 4,
 unchanged.
 
@@ -388,3 +390,7 @@ version: 4.
   open, and yanked crates now fail the check.
 - Known open items: the TLS key committed in 2025 (`01a90972`) must be
   rotated, and mutual TLS is not implemented.
+
+[Unreleased]: https://github.com/JBlaschke/nsm_rs/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/JBlaschke/nsm_rs/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/JBlaschke/nsm_rs/releases/tag/v0.1.1
